@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,6 +94,31 @@ private fun loadBitmap(context: Context, uri: Uri): ImageBitmap? = try {
     null
 }
 
+private data class Found(val uri: Uri, val name: String, val mime: String)
+
+private fun scanFolder(context: Context, tree: Uri, docId: String): List<Found> {
+    val out = mutableListOf<Found>()
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+    val cols = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE
+    )
+    context.contentResolver.query(childrenUri, cols, null, null, null)?.use { c ->
+        while (c.moveToNext()) {
+            val id = c.getString(0)
+            val name = c.getString(1) ?: ""
+            val mime = c.getString(2) ?: ""
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                out.addAll(scanFolder(context, tree, id))
+            } else {
+                out.add(Found(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, mime))
+            }
+        }
+    }
+    return out
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen() {
@@ -155,6 +181,36 @@ fun EditorScreen() {
         }
     }
 
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) {
+            scope.launch {
+                status = "フォルダを読み込み中…"
+                val result = withContext(Dispatchers.IO) {
+                    val files = scanFolder(context, tree, DocumentsContract.getTreeDocumentId(tree))
+                        .sortedBy { it.name.lowercase() }
+                    val newItems = files.mapNotNull { f ->
+                        if (f.mime.startsWith("image/")) {
+                            Item(Kind.IMAGE, f.uri, f.mime, 10_000, 0, 3_000)
+                        } else if (f.mime.startsWith("video/")) {
+                            val d = durationOf(context, f.uri)
+                            if (d > 0) Item(Kind.VIDEO, f.uri, f.mime, d, 0, d) else null
+                        } else null
+                    }
+                    val firstAudio = files.firstOrNull { it.mime.startsWith("audio/") }?.let { a ->
+                        val d = durationOf(context, a.uri)
+                        if (d > 0) Music(a.uri, d) else null
+                    }
+                    Pair(newItems, firstAudio)
+                }
+                items.addAll(result.first)
+                if (music == null && result.second != null) music = result.second
+                if (sel < 0 && items.isNotEmpty()) select(0)
+                val audioNote = if (result.second != null) "、音楽は最初の1曲" else ""
+                status = "フォルダから${result.first.size}個を追加しました$audioNote"
+            }
+        }
+    }
+
     val cur = items.getOrNull(sel)
     val bmp by produceState<ImageBitmap?>(null, cur?.uri) {
         value = if (cur != null && cur.kind == Kind.IMAGE) {
@@ -173,11 +229,12 @@ fun EditorScreen() {
             Button(onClick = {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }) { Text("動画・画像を追加") }
-            if (music == null) {
-                OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Text("音楽を追加") }
-            } else {
-                OutlinedButton(onClick = { music = null }) { Text("音楽を外す") }
-            }
+            Button(onClick = { folderPicker.launch(null) }) { Text("フォルダから追加") }
+        }
+        if (music == null) {
+            OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }) { Text("音楽を追加") }
+        } else {
+            OutlinedButton(onClick = { music = null }) { Text("音楽を外す") }
         }
 
         Box(Modifier.fillMaxWidth().height(220.dp)) {
