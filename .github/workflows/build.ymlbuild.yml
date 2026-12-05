@@ -10,6 +10,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Restore binary files
+        run: |
+          find binaries -name '*.b64' | while read f; do
+            out="${f#binaries/}"
+            out="${out%.b64}"
+            mkdir -p "$(dirname "$out")"
+            base64 -d "$f" > "$out"
+          done
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
