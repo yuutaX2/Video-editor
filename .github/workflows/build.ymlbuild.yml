@@ -10,47 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Place uploaded files
-        run: |
-          D=app/src/main/java/com/example/videoeditor
-          CHANGED=0
-          for z in *.zip; do
-            if [ -f "$z" ]; then
-              rm -rf /tmp/up
-              mkdir /tmp/up
-              unzip -q -o "$z" -d /tmp/up
-              rm -rf /tmp/up/__MACOSX
-              SRC=/tmp/up
-              if [ "$(ls -A /tmp/up | wc -l)" = 1 ] && [ -d "$(ls -d /tmp/up/* | head -n1)" ]; then
-                SRC="$(ls -d /tmp/up/* | head -n1)"
-              fi
-              rm -rf "$SRC/.github"
-              cp -a "$SRC"/. ./
-              git rm -q -f "$z"
-              CHANGED=1
-            fi
-          done
-          if ls *.kt >/dev/null 2>&1; then
-            mkdir -p $D
-            for f in *.kt; do
-              n=$(echo "$f" | sed -E 's/ ?\([0-9]+\)//')
-              git mv -f "$f" "$D/$n"
-            done
-            CHANGED=1
-          fi
-          for f in app-build*.gradle.kts; do
-            if [ -f "$f" ]; then
-              git mv -f "$f" app/build.gradle.kts
-              CHANGED=1
-            fi
-          done
-          if [ "$CHANGED" = 1 ]; then
-            git config user.name "github-actions"
-            git config user.email "github-actions@users.noreply.github.com"
-            git add -A
-            git commit -m "Place uploaded files"
-            git push
-          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -58,11 +17,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - name: Build release APK
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
-      - uses: actions/upload-artifact@v4
+      - name: Build
+        run: gradle assembleDebug --stacktrace
+      - name: Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: app-release
-          path: app/build/outputs/apk/release/app-release.apk
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
